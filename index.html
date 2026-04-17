@@ -1,0 +1,219 @@
+import React, { useRef, useState, useEffect, useCallback } from 'react';
+import { Upload, RotateCw, ZoomIn, ZoomOut, Move } from 'lucide-react';
+
+interface CaseDesignerProps {
+  selectedVariantName: string;
+  onDesignComplete: (previewUrl: string, printBlob: Blob) => void;
+}
+
+export const CaseDesigner: React.FC<CaseDesignerProps> = ({ selectedVariantName, onDesignComplete }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  
+  // Transformation state
+  const [scale, setScale] = useState(1);
+  const [position, setPosition] = useState({ x: 0, y: 0 });
+  const [rotation, setRotation] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+
+  // Canvas constants (high res for print)
+  const CANVAS_WIDTH = 800;
+  const CANVAS_HEIGHT = 1600;
+  
+  // Load initial blank canvas
+  useEffect(() => {
+    drawCanvas();
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [image, scale, position, rotation, selectedVariantName]);
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files[0]) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onload = () => {
+            // Reset transforms on new image
+            setScale(1);
+            setPosition({ x: 0, y: 0 });
+            setRotation(0);
+            setImage(img);
+        };
+        img.src = event.target?.result as string;
+      };
+      reader.readAsDataURL(e.target.files[0]);
+    }
+  };
+
+  const drawCanvas = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // 1. Clear Canvas
+    ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    
+    // 2. Draw Background (Case Color - usually white or black base)
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+    // 3. Draw User Image (Transformed)
+    if (image) {
+      ctx.save();
+      // Move to center to apply transforms relative to center
+      ctx.translate(CANVAS_WIDTH / 2 + position.x, CANVAS_HEIGHT / 2 + position.y);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.scale(scale, scale);
+      
+      // Draw centered
+      ctx.drawImage(image, -image.width / 2, -image.height / 2);
+      ctx.restore();
+    } else {
+        // Placeholder text
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '40px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText("Téléchargez votre photo", CANVAS_WIDTH/2, CANVAS_HEIGHT/2);
+    }
+
+    // 4. Draw Phone Mask (Overlay)
+    // In a real app, you would load a PNG with a transparent camera hole and case border.
+    // Here we will simulate it with drawing operations.
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in'; // Keep only where we draw next
+    
+    // Simulate Phone Shape (Rounded Rect)
+    const margin = 50;
+    const cornerRadius = 100;
+    ctx.beginPath();
+    ctx.roundRect(margin, margin, CANVAS_WIDTH - margin * 2, CANVAS_HEIGHT - margin * 2, cornerRadius);
+    ctx.fillStyle = '#000'; // Color doesn't matter for mask, alpha does
+    ctx.fill();
+
+    // 5. Cut out Camera Hole (Simulated based on text, normally based on specific variant mask image)
+    // We actually want the camera hole to be empty (transparent) so the phone shows through? 
+    // For print files, we usually just send the full rectangle artwork, but for PREVIEW we need the hole.
+    // For this 'Print File Generator', we usually want the full bleed image, but let's make it look like a phone.
+    
+    ctx.restore();
+
+    // 6. Draw Glossy Overlay / Shadow (Optional, for preview aesthetics)
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+    ctx.lineWidth = 20;
+    ctx.beginPath();
+    ctx.roundRect(margin, margin, CANVAS_WIDTH - margin * 2, CANVAS_HEIGHT - margin * 2, cornerRadius);
+    ctx.stroke();
+    
+    // Simulated Camera Bump
+    ctx.fillStyle = '#eee';
+    ctx.fillRect(100, 100, 200, 200); // Dummy camera placement
+    ctx.fillStyle = '#333';
+    ctx.fillText("Camera", 200, 200);
+    ctx.restore();
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    setIsDragging(true);
+    setDragStart({ x: e.clientX - position.x, y: e.clientY - position.y });
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (isDragging) {
+      setPosition({
+        x: e.clientX - dragStart.x,
+        y: e.clientY - dragStart.y
+      });
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    setIsDragging(false);
+    (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+  };
+
+  const handleSave = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    // Get Base64 for local preview
+    const previewUrl = canvas.toDataURL('image/png');
+
+    // Get Blob for "upload"
+    canvas.toBlob((blob) => {
+        if (blob) {
+            onDesignComplete(previewUrl, blob);
+        }
+    }, 'image/png', 1.0);
+  }, [onDesignComplete]);
+
+  return (
+    <div className="flex flex-col gap-6 w-full max-w-2xl mx-auto">
+      
+      {/* Controls */}
+      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+        <div className="flex flex-wrap items-center gap-4 justify-between">
+            <label className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg cursor-pointer hover:bg-blue-700 transition">
+                <Upload size={20} />
+                <span>Choisir une photo</span>
+                <input type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
+            </label>
+
+            <div className="flex items-center gap-2 bg-gray-50 p-2 rounded-lg">
+                <button onClick={() => setScale(s => Math.max(0.1, s - 0.1))} className="p-2 hover:bg-gray-200 rounded"><ZoomOut size={18} /></button>
+                <span className="text-xs font-mono w-12 text-center">{(scale * 100).toFixed(0)}%</span>
+                <button onClick={() => setScale(s => s + 0.1)} className="p-2 hover:bg-gray-200 rounded"><ZoomIn size={18} /></button>
+            </div>
+
+            <button onClick={() => setRotation(r => r + 90)} className="p-2 bg-gray-50 hover:bg-gray-200 rounded-lg" title="Pivoter">
+                <RotateCw size={20} />
+            </button>
+        </div>
+        <p className="text-xs text-cyan-300 mt-2 text-center">
+            Modèle sélectionné: <span className="font-semibold">{selectedVariantName || 'Aucun'}</span>
+        </p>
+      </div>
+
+      {/* Canvas Area */}
+      <div className="relative w-full aspect-[1/2] bg-gray-200 rounded-2xl overflow-hidden shadow-inner border-4 border-gray-300 flex items-center justify-center">
+        <canvas
+            ref={canvasRef}
+            width={CANVAS_WIDTH}
+            height={CANVAS_HEIGHT}
+            className="max-w-full max-h-full cursor-move touch-none object-contain"
+            style={{ 
+                // Fit canvas to container visually while keeping high internal res
+                width: '100%', 
+                height: '100%' 
+            }}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+        />
+        {!image && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-cyan-400">
+                <div className="text-center">
+                    <Move className="mx-auto mb-2 opacity-50" />
+                    <p className="text-sm">Déplacez et redimensionnez ici</p>
+                </div>
+            </div>
+        )}
+      </div>
+
+      {/* Action Button */}
+      <button 
+        onClick={handleSave}
+        disabled={!image}
+        className={`w-full py-4 text-lg font-bold rounded-xl shadow-lg transition-all transform hover:scale-[1.02] ${image ? 'bg-green-600 text-white hover:bg-green-700' : 'bg-gray-300 text-cyan-300 cursor-not-allowed'}`}
+      >
+        Valider le Design
+      </button>
+
+      <p className="text-xs text-center text-cyan-400">
+        L'image haute qualité sera générée automatiquement pour l'impression.
+      </p>
+    </div>
+  );
+};
